@@ -1,0 +1,13 @@
+.venv/
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+# Generated package files
+*.egg-info/
+build/
+dist/
+# Test and type-checking artifacts
+.coverage
+htmlcov/
+.mypy_cache/
