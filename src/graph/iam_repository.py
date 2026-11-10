@@ -98,3 +98,17 @@ class IAMRepository:
                 resource_urn=grant.resource_urn,
                 action=grant.action.value,
             ).consume()
+    def revoke_role(self, actor_urn: str, role_urn: str) -> None:
+        """Remove a role assignment from an actor."""
+        query = """
+        MATCH (a:Actor {urn: $actor_urn})
+              -[r:ASSIGNED_TO]->
+              (role:Role {urn: $role_urn})
+        DELETE r
+        """
+        with self.driver.session(database=self.database) as session:
+            session.run(
+                query,
+                actor_urn=actor_urn,
+                role_urn=role_urn,
+            ).consume()

@@ -1,9 +1,11 @@
 
-from typing import Annotated
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
+from typing import Annotated, cast
 
-from fastapi import Depends, FastAPI, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import Depends, FastAPI
 from neo4j import Driver
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.config import NEO4J_DATABASE
 from src.graph.driver import create_driver
@@ -17,11 +19,43 @@ from src.models.domain import (
 from src.services.iam_service import IAMService
 
 
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    """Manage the Neo4j driver for the application lifetime."""
+    driver = create_driver()
+
+    try:
+        driver.verify_connectivity()
+        application.state.neo4j_driver = driver
+        yield
+    finally:
+        driver.close()
+
+
 app = FastAPI(
     title="EDTE Identity and Entitlement Resolver",
     version="0.1.0",
     description="Team 2 Security and IAM REST API.",
+    lifespan=lifespan,
 )
+
+
+class IAMAssignment(BaseModel):
+    """Assign a role to an actor."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor_urn: str
+    role_urn: str
+
+
+class RoleInheritance(BaseModel):
+    """Define inheritance from a parent role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    child_role_urn: str
+    parent_role_urn: str
 
 
 class IAMIngestRequest(BaseModel):
@@ -32,8 +66,8 @@ class IAMIngestRequest(BaseModel):
     actors: list[Actor] = Field(default_factory=list)
     roles: list[Role] = Field(default_factory=list)
     resources: list[ResourceRef] = Field(default_factory=list)
-    assignments: list[dict[str, str]] = Field(default_factory=list)
-    inheritance: list[dict[str, str]] = Field(default_factory=list)
+    assignments: list[IAMAssignment] = Field(default_factory=list)
+    inheritance: list[RoleInheritance] = Field(default_factory=list)
     grants: list[PermissionGrant] = Field(default_factory=list)
 
 
@@ -46,14 +80,14 @@ class ToxicCombinationResponse(BaseModel):
 
 
 def get_driver() -> Driver:
-    """Create a Neo4j driver for an API request."""
-    return create_driver()
+    """Return the application's shared Neo4j driver."""
+    return cast(Driver, app.state.neo4j_driver)
 
 
 def get_iam_service(
     driver: Annotated[Driver, Depends(get_driver)],
 ) -> IAMService:
-    """Build the IAM service using the configured Neo4j database."""
+    """Build the IAM service using the shared Neo4j driver."""
     return IAMService(IAMRepository(driver, NEO4J_DATABASE))
 
 
@@ -63,80 +97,69 @@ def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.delete("/api/v1/iam/actors/{actor_urn}/roles/{role_urn}")
+def revoke_role(
+    actor_urn: str,
+    role_urn: str,
+    service: Annotated[IAMService, Depends(get_iam_service)],
+) -> dict[str, str]:
+    """Revoke a role assignment from an actor."""
+    service.revoke_role(actor_urn, role_urn)
+    return {
+        "message": "Role assignment revoked successfully",
+        "actor_urn": actor_urn,
+        "role_urn": role_urn,
+    }
+
+
 @app.post("/api/v1/iam/ingest")
 def ingest_iam(
     payload: IAMIngestRequest,
     service: Annotated[IAMService, Depends(get_iam_service)],
-    driver: Annotated[Driver, Depends(get_driver)],
 ) -> dict[str, int]:
     """Ingest actors, roles, resources, assignments, inheritance and grants."""
-    try:
-        for actor in payload.actors:
-            service.register_actor(actor)
+    for actor in payload.actors:
+        service.register_actor(actor)
 
-        for role in payload.roles:
-            service.register_role(role)
+    for role in payload.roles:
+        service.register_role(role)
 
-        for resource in payload.resources:
-            service.register_resource(resource)
+    for resource in payload.resources:
+        service.register_resource(resource)
 
-        for assignment in payload.assignments:
-            actor_urn = assignment.get("actor_urn")
-            role_urn = assignment.get("role_urn")
+    for assignment in payload.assignments:
+        service.assign_role(assignment.actor_urn, assignment.role_urn)
 
-            if not actor_urn or not role_urn:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Each assignment requires actor_urn and role_urn.",
-                )
+    for relationship in payload.inheritance:
+        service.add_role_inheritance(
+            relationship.child_role_urn,
+            relationship.parent_role_urn,
+        )
 
-            service.assign_role(actor_urn, role_urn)
+    for grant in payload.grants:
+        service.grant_permission(grant)
 
-        for relationship in payload.inheritance:
-            child_urn = relationship.get("child_role_urn")
-            parent_urn = relationship.get("parent_role_urn")
-
-            if not child_urn or not parent_urn:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        "Each inheritance entry requires "
-                        "child_role_urn and parent_role_urn."
-                    ),
-                )
-
-            service.add_role_inheritance(child_urn, parent_urn)
-
-        for grant in payload.grants:
-            service.grant_permission(grant)
-
-        return {
-            "actors": len(payload.actors),
-            "roles": len(payload.roles),
-            "resources": len(payload.resources),
-            "assignments": len(payload.assignments),
-            "inheritance": len(payload.inheritance),
-            "grants": len(payload.grants),
-        }
-    finally:
-        driver.close()
+    return {
+        "actors": len(payload.actors),
+        "roles": len(payload.roles),
+        "resources": len(payload.resources),
+        "assignments": len(payload.assignments),
+        "inheritance": len(payload.inheritance),
+        "grants": len(payload.grants),
+    }
 
 
 @app.get("/api/v1/iam/actors/{actor_urn}/effective-permissions")
 def effective_permissions(
     actor_urn: str,
     service: Annotated[IAMService, Depends(get_iam_service)],
-    driver: Annotated[Driver, Depends(get_driver)],
 ) -> dict[str, object]:
     """Return effective permissions for an actor."""
-    try:
-        permissions = service.get_effective_permissions(actor_urn)
-        return {
-            "actor_urn": actor_urn,
-            "permissions": permissions,
-        }
-    finally:
-        driver.close()
+    permissions = service.get_effective_permissions(actor_urn)
+    return {
+        "actor_urn": actor_urn,
+        "permissions": permissions,
+    }
 
 
 @app.get("/api/v1/iam/paths")
@@ -144,21 +167,14 @@ def access_paths(
     actor_urn: str,
     resource_urn: str,
     service: Annotated[IAMService, Depends(get_iam_service)],
-    driver: Annotated[Driver, Depends(get_driver)],
 ) -> dict[str, object]:
     """Explain role inheritance paths to a resource."""
-    try:
-        paths = service.get_role_inheritance_paths(
-            actor_urn,
-            resource_urn,
-        )
-        return {
-            "actor_urn": actor_urn,
-            "resource_urn": resource_urn,
-            "paths": paths,
-        }
-    finally:
-        driver.close()
+    paths = service.get_role_inheritance_paths(actor_urn, resource_urn)
+    return {
+        "actor_urn": actor_urn,
+        "resource_urn": resource_urn,
+        "paths": paths,
+    }
 
 
 @app.get("/api/v1/iam/conflicts/toxic-combinations")
@@ -187,28 +203,21 @@ def toxic_combinations(
     ORDER BY actor_urn, resource_a, resource_b
     """
 
-    try:
-        with driver.session(database=NEO4J_DATABASE) as session:
-            result = session.run(
-                query,
-                rule_a=rule_a,
-                rule_b=rule_b,
-            )
-            matches = [
-                {
-                    "actor_urn": record["actor_urn"],
-                    "resource_a": record["resource_a"],
-                    "action_a": record["action_a"],
-                    "resource_b": record["resource_b"],
-                    "action_b": record["action_b"],
-                }
-                for record in result
-            ]
+    with driver.session(database=NEO4J_DATABASE) as session:
+        result = session.run(query, rule_a=rule_a, rule_b=rule_b)
+        matches = [
+            {
+                "actor_urn": record["actor_urn"],
+                "resource_a": record["resource_a"],
+                "action_a": record["action_a"],
+                "resource_b": record["resource_b"],
+                "action_b": record["action_b"],
+            }
+            for record in result
+        ]
 
-        return ToxicCombinationResponse(
-            rule_a=rule_a,
-            rule_b=rule_b,
-            matches=matches,
-        )
-    finally:
-        driver.close()
+    return ToxicCombinationResponse(
+        rule_a=rule_a,
+        rule_b=rule_b,
+        matches=matches,
+    )

@@ -1,6 +1,4 @@
 
-from collections import deque
-
 from src.graph.iam_repository import IAMRepository
 from src.models.domain import Actor, PermissionGrant, ResourceRef, Role
 
@@ -26,6 +24,10 @@ class IAMService:
     def assign_role(self, actor_urn: str, role_urn: str) -> None:
         """Assign a role to an actor."""
         self.repository.assign_role(actor_urn, role_urn)
+
+    def revoke_role(self, actor_urn: str, role_urn: str) -> None:
+        """Revoke a role assignment from an actor."""
+        self.repository.revoke_role(actor_urn, role_urn)
 
     def add_role_inheritance(
         self,
