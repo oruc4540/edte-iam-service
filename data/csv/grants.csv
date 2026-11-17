@@ -1,0 +1,3 @@
+role_urn,resource_urn,action
+urn:role:data_analyst,urn:resource:billing_db:table:customers,READ
+urn:role:finance_admin,urn:resource:billing_db:table:payments,WRITE

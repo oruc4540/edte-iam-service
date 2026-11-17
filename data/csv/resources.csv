@@ -1,0 +1,3 @@
+urn,name
+urn:resource:billing_db:table:customers,Customer Database
+urn:resource:billing_db:table:payments,Payments Database

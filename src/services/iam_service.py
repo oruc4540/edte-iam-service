@@ -1,6 +1,7 @@
 
 from src.graph.iam_repository import IAMRepository
 from src.models.domain import Actor, PermissionGrant, ResourceRef, Role
+from src.schemas.iam_schemas import IAMIngestRequest
 
 
 class IAMService:
@@ -10,23 +11,18 @@ class IAMService:
         self.repository = repository
 
     def register_actor(self, actor: Actor) -> None:
-        """Create or update an actor."""
         self.repository.upsert_actor(actor)
 
     def register_role(self, role: Role) -> None:
-        """Create or update a role."""
         self.repository.upsert_role(role)
 
     def register_resource(self, resource: ResourceRef) -> None:
-        """Create or update a resource."""
         self.repository.upsert_resource(resource)
 
     def assign_role(self, actor_urn: str, role_urn: str) -> None:
-        """Assign a role to an actor."""
         self.repository.assign_role(actor_urn, role_urn)
 
     def revoke_role(self, actor_urn: str, role_urn: str) -> None:
-        """Revoke a role assignment from an actor."""
         self.repository.revoke_role(actor_urn, role_urn)
 
     def add_role_inheritance(
@@ -34,18 +30,56 @@ class IAMService:
         child_role_urn: str,
         parent_role_urn: str,
     ) -> None:
-        """Make a role inherit permissions from another role."""
         self.repository.add_role_inheritance(
             child_role_urn,
             parent_role_urn,
         )
 
     def grant_permission(self, grant: PermissionGrant) -> None:
-        """Grant a permission through a role."""
         self.repository.grant_permission(grant)
 
-    def get_effective_permissions(self, actor_urn: str) -> list[dict[str, str]]:
-        """Resolve permissions granted directly or through inherited roles."""
+    def ingest_configuration(
+        self,
+        payload: IAMIngestRequest,
+    ) -> dict[str, int]:
+        """Ingest a complete IAM configuration into Neo4j."""
+        for actor in payload.actors:
+            self.register_actor(actor)
+
+        for role in payload.roles:
+            self.register_role(role)
+
+        for resource in payload.resources:
+            self.register_resource(resource)
+
+        for assignment in payload.assignments:
+            self.assign_role(
+                assignment.actor_urn,
+                assignment.role_urn,
+            )
+
+        for relationship in payload.inheritance:
+            self.add_role_inheritance(
+                relationship.child_role_urn,
+                relationship.parent_role_urn,
+            )
+
+        for grant in payload.grants:
+            self.grant_permission(grant)
+
+        return {
+            "actors": len(payload.actors),
+            "roles": len(payload.roles),
+            "resources": len(payload.resources),
+            "assignments": len(payload.assignments),
+            "inheritance": len(payload.inheritance),
+            "grants": len(payload.grants),
+        }
+
+    def get_effective_permissions(
+        self,
+        actor_urn: str,
+    ) -> list[dict[str, str]]:
         query = """
         MATCH (a:Actor {urn: $actor_urn})-[:ASSIGNED_TO]->(assigned:Role)
         MATCH path = (assigned)-[:INHERITS_FROM*0..]->(effective:Role)
@@ -77,7 +111,6 @@ class IAMService:
         actor_urn: str,
         resource_urn: str,
     ) -> list[list[str]]:
-        """Explain role inheritance paths from an actor to a resource."""
         query = """
         MATCH (a:Actor {urn: $actor_urn})-[:ASSIGNED_TO]->(assigned:Role)
         MATCH path = (assigned)-[:INHERITS_FROM*0..]->(effective:Role)
@@ -97,7 +130,6 @@ class IAMService:
             return [record["role_path"] for record in result]
 
     def detect_role_cycles(self) -> list[list[str]]:
-        """Return role inheritance cycles without looping indefinitely."""
         query = """
         MATCH path = (start:Role)-[:INHERITS_FROM*1..]->(start)
         RETURN DISTINCT [node IN nodes(path) | node.urn] AS cycle

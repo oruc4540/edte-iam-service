@@ -1,0 +1,67 @@
+
+{
+  "actors": [
+    {
+      "urn": "urn:actor:alex_morgan",
+      "name": "Alex Morgan",
+      "department": "Finance"
+    },
+    {
+      "urn": "urn:actor:sarah_jones",
+      "name": "Sarah Jones",
+      "department": "IT"
+    }
+  ],
+  "roles": [
+    {
+      "urn": "urn:role:junior_analyst",
+      "name": "Junior Analyst"
+    },
+    {
+      "urn": "urn:role:data_analyst",
+      "name": "Data Analyst"
+    },
+    {
+      "urn": "urn:role:finance_admin",
+      "name": "Finance Administrator"
+    }
+  ],
+  "resources": [
+    {
+      "urn": "urn:resource:billing_db:table:customers",
+      "name": "Customer Database"
+    },
+    {
+      "urn": "urn:resource:billing_db:table:payments",
+      "name": "Payments Database"
+    }
+  ],
+  "assignments": [
+    {
+      "actor_urn": "urn:actor:alex_morgan",
+      "role_urn": "urn:role:junior_analyst"
+    },
+    {
+      "actor_urn": "urn:actor:sarah_jones",
+      "role_urn": "urn:role:finance_admin"
+    }
+  ],
+  "inheritance": [
+    {
+      "child_role_urn": "urn:role:junior_analyst",
+      "parent_role_urn": "urn:role:data_analyst"
+    }
+  ],
+  "grants": [
+    {
+      "role_urn": "urn:role:data_analyst",
+      "resource_urn": "urn:resource:billing_db:table:customers",
+      "action": "READ"
+    },
+    {
+      "role_urn": "urn:role:finance_admin",
+      "resource_urn": "urn:resource:billing_db:table:payments",
+      "action": "WRITE"
+    }
+  ]
+}

@@ -1,21 +1,17 @@
 
+
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from typing import Annotated, cast
 
 from fastapi import Depends, FastAPI
 from neo4j import Driver
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 from src.config import NEO4J_DATABASE
 from src.graph.driver import create_driver
 from src.graph.iam_repository import IAMRepository
-from src.models.domain import (
-    Actor,
-    PermissionGrant,
-    ResourceRef,
-    Role,
-)
+from src.schemas.iam_schemas import IAMIngestRequest
 from src.services.iam_service import IAMService
 
 
@@ -38,37 +34,6 @@ app = FastAPI(
     description="Team 2 Security and IAM REST API.",
     lifespan=lifespan,
 )
-
-
-class IAMAssignment(BaseModel):
-    """Assign a role to an actor."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    actor_urn: str
-    role_urn: str
-
-
-class RoleInheritance(BaseModel):
-    """Define inheritance from a parent role."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    child_role_urn: str
-    parent_role_urn: str
-
-
-class IAMIngestRequest(BaseModel):
-    """IAM entities and relationships to ingest."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    actors: list[Actor] = Field(default_factory=list)
-    roles: list[Role] = Field(default_factory=list)
-    resources: list[ResourceRef] = Field(default_factory=list)
-    assignments: list[IAMAssignment] = Field(default_factory=list)
-    inheritance: list[RoleInheritance] = Field(default_factory=list)
-    grants: list[PermissionGrant] = Field(default_factory=list)
 
 
 class ToxicCombinationResponse(BaseModel):
@@ -117,36 +82,8 @@ def ingest_iam(
     payload: IAMIngestRequest,
     service: Annotated[IAMService, Depends(get_iam_service)],
 ) -> dict[str, int]:
-    """Ingest actors, roles, resources, assignments, inheritance and grants."""
-    for actor in payload.actors:
-        service.register_actor(actor)
-
-    for role in payload.roles:
-        service.register_role(role)
-
-    for resource in payload.resources:
-        service.register_resource(resource)
-
-    for assignment in payload.assignments:
-        service.assign_role(assignment.actor_urn, assignment.role_urn)
-
-    for relationship in payload.inheritance:
-        service.add_role_inheritance(
-            relationship.child_role_urn,
-            relationship.parent_role_urn,
-        )
-
-    for grant in payload.grants:
-        service.grant_permission(grant)
-
-    return {
-        "actors": len(payload.actors),
-        "roles": len(payload.roles),
-        "resources": len(payload.resources),
-        "assignments": len(payload.assignments),
-        "inheritance": len(payload.inheritance),
-        "grants": len(payload.grants),
-    }
+    """Ingest IAM entities and relationships."""
+    return service.ingest_configuration(payload)
 
 
 @app.get("/api/v1/iam/actors/{actor_urn}/effective-permissions")
@@ -221,3 +158,4 @@ def toxic_combinations(
         rule_b=rule_b,
         matches=matches,
     )
+

@@ -11,3 +11,5 @@ dist/
 .coverage
 htmlcov/
 .mypy_cache/
+
+data/idempotency_test.json
