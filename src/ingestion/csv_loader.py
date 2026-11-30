@@ -1,3 +1,4 @@
+
 import csv
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ def _read_csv(file_path: Path) -> list[dict[str, Any]]:
         with file_path.open("r", encoding="utf-8-sig", newline="") as file:
             reader = csv.DictReader(file)
 
-            if reader.fieldnames is None:
+            if not reader.fieldnames:
                 raise ValueError(f"CSV file has no header: {file_path}")
 
             return [
